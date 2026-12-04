@@ -41,7 +41,7 @@ class ExpireNoticeService
         $count = $this->refreshExpiringDomainList($max_day);
         if ($count > 0) return;
 
-        if (!empty($days) && (config_get('expire_notice_mail') == '1' || config_get('expire_notice_wxtpl') == '1' || config_get('expire_notice_tgbot') == '1' || config_get('expire_notice_webhook') == '1' || config_get('expire_notice_custom_webhook') == '1') && date('H') >= 9) {
+        if (!empty($days) && (config_get('expire_notice_mail') == '1' || config_get('expire_notice_wxtpl') == '1' || config_get('expire_notice_tgbot') == '1' || config_get('expire_notice_qqbot') == '1' || config_get('expire_notice_webhook') == '1' || config_get('expire_notice_custom_webhook') == '1') && date('H') >= 9) {
             $this->noticeExpiringDomainList($max_day, $days);
         }
     }
@@ -66,7 +66,12 @@ class ExpireNoticeService
 
     private function refreshExpiringDomainList($max_day)
     {
-        $domainList = Db::name('domain')->field('id,name')->whereRaw('expiretime>=(NOW() - INTERVAL 5 DAY) AND expiretime<=(NOW() + INTERVAL ' . $max_day . ' DAY) AND checktime<=(NOW() - INTERVAL 1 DAY)')->select();
+        $now = time();
+        $domainList = Db::name('domain')->field('id,name')
+            ->where('expiretime', '>=', date('Y-m-d H:i:s', $now - 5 * 86400))
+            ->where('expiretime', '<=', date('Y-m-d H:i:s', $now + $max_day * 86400))
+            ->where('checktime', '<=', date('Y-m-d H:i:s', $now - 86400))
+            ->select();
         $count = 0;
         foreach ($domainList as $domain) {
             $res = $this->updateDomainDate($domain['id'], $domain['name']);
@@ -84,7 +89,13 @@ class ExpireNoticeService
 
     private function noticeExpiringDomainList($max_day, $days)
     {
-        $domainList = Db::name('domain')->field('id,name,expiretime')->whereRaw('expiretime>=NOW() AND expiretime<=(NOW() + INTERVAL ' . $max_day . ' DAY) AND is_notice=1 AND (noticetime IS NULL OR noticetime<=(NOW() - INTERVAL 20 HOUR))')->order('expiretime', 'asc')->select();
+        $now = time();
+        $domainList = Db::name('domain')->field('id,name,expiretime')
+            ->whereRaw('expiretime>=:now AND expiretime<=:maxtime AND is_notice=1 AND (noticetime IS NULL OR noticetime<=:noticetime)', [
+                'now' => date('Y-m-d H:i:s', $now),
+                'maxtime' => date('Y-m-d H:i:s', $now + $max_day * 86400),
+                'noticetime' => date('Y-m-d H:i:s', $now - 20 * 3600),
+            ])->order('expiretime', 'asc')->select();
         $noticeList = [];
         foreach ($domainList as $domain) {
             $expireDay = intval((strtotime($domain['expiretime']) - time()) / 86400);

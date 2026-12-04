@@ -12,6 +12,7 @@ use app\service\CertTaskService;
 use app\service\ExpireNoticeService;
 use app\service\ScheduleService;
 use app\service\oauth\OAuthProviderService;
+use app\service\UpdateService;
 
 class System extends BaseController
 {
@@ -77,6 +78,8 @@ class System extends BaseController
             'notice_tgbot',
             'notice_webhook',
             'notice_custom_webhook',
+            'qqbot_appid',
+            'qqbot_appsecret',
         ];
         foreach (array_keys($params) as $key) {
             if (!in_array($key, $allowedConfigKeys, true)) {
@@ -100,6 +103,15 @@ class System extends BaseController
                 return json(['code' => -1, 'msg' => '至少需要一个超级管理员账号绑定已启用的OAuth提供商，才能禁用密码登录']);
             }
         }
+        if (array_key_exists('qqbot_appid', $params) || array_key_exists('qqbot_appsecret', $params)) {
+            $oldId = config_get('qqbot_appid', '');
+            $oldSecret = config_get('qqbot_appsecret', '');
+            $newId = array_key_exists('qqbot_appid', $params) ? (string) $params['qqbot_appid'] : $oldId;
+            $newSecret = array_key_exists('qqbot_appsecret', $params) ? (string) $params['qqbot_appsecret'] : $oldSecret;
+            if ($newId !== $oldId || $newSecret !== $oldSecret) {
+                $params['qqbot_openid'] = '';
+            }
+        }
         foreach ($params as $key => $value) {
             if (empty($key)) {
                 continue;
@@ -120,6 +132,8 @@ class System extends BaseController
     public function noticeset()
     {
         if (!checkPermission(2)) return $this->alert('error', '无权限');
+        View::assign('qqbot_webhook', rtrim($this->request->root(true), '/') . '/qqbot/webhook');
+        View::assign('qqbot_bind', config_get('qqbot_openid') ? 1 : 0);
         return View::fetch();
     }
 
@@ -193,7 +207,7 @@ class System extends BaseController
         $proxy_user = input('post.proxy_user', '', 'trim');
         $proxy_pwd = input('post.proxy_pwd', '', 'trim');
         $proxy_type = input('post.proxy_type', 'http', 'trim');
-        
+
         try {
             check_proxy('https://dl.amh.sh/ip.htm', $proxy_server, $proxy_port, $proxy_type, $proxy_user, $proxy_pwd);
         } catch (Exception $e) {
@@ -206,6 +220,7 @@ class System extends BaseController
         return json(['code' => 0]);
     }
 
+
     public function cronset()
     {
         if (!checkPermission(2)) return $this->alert('error', '无权限');
@@ -216,6 +231,47 @@ class System extends BaseController
         View::assign('is_user_www', isset($_SERVER['USER']) && $_SERVER['USER'] == 'www');
         View::assign('siteurl', request()->root(true));
         return View::fetch();
+    }
+
+    public function checkupdate()
+    {
+        if (!checkPermission(2)) return json(['code' => -1, 'msg' => '无权限']);
+        try {
+            $data = (new UpdateService())->checkUpdate();
+            return json(['code' => 0, 'data' => $data]);
+        } catch (Exception $e) {
+            return json(['code' => -1, 'msg' => $e->getMessage()]);
+        }
+    }
+
+    public function update()
+    {
+        if (!checkPermission(2)) return $this->alert('error', '无权限');
+        $service = new UpdateService();
+        View::assign('current_version', $service->currentVersion());
+        View::assign('env', $service->checkEnv());
+        View::assign('use_mirror', config_get('update_use_mirror', '1'));
+        return View::fetch();
+    }
+
+    public function doupdate()
+    {
+        if (!checkPermission(2)) return json(['code' => -1, 'msg' => '无权限']);
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(0);
+        }
+        if (function_exists('ignore_user_abort')) {
+            @ignore_user_abort(true);
+        }
+        $useMirror = input('post.mirror', '1') == '1';
+        config_set('update_use_mirror', $useMirror ? '1' : '0');
+        Cache::delete('configs');
+        try {
+            $versionText = (new UpdateService())->update($useMirror);
+            return json(['code' => 0, 'msg' => '更新成功，当前最新版本：' . $versionText . '。请刷新页面，如有数据库结构变更将自动升级。']);
+        } catch (Exception $e) {
+            return json(['code' => -1, 'msg' => $e->getMessage()]);
+        }
     }
 
     public function cron()
@@ -230,7 +286,7 @@ class System extends BaseController
         $key = input('get.key', '');
         $cron_key = config_get('cron_key');
         if (config_get('cron_type', '0') != '1' || empty($cron_key)) exit('未开启当前方式');
-        if ($key != $cron_key) exit('访问密钥错误');
+        if (!is_string($key) || !hash_equals((string)$cron_key, $key)) exit('访问密钥错误');
 
         (new ScheduleService())->execute();
         $res = (new OptimizeService())->execute();

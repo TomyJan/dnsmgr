@@ -36,6 +36,8 @@ function get_curl($url, $post = 0, $referer = 0, $cookie = 0, $ua = 0, $nobody =
             $options['body'] = $post;
         }
     }
+    // 规范化头部
+    $options['headers'] = normalize_http_headers($options['headers']);
 
     try {
         $client = new Client();
@@ -71,31 +73,15 @@ function real_ip($type = 0)
     return $ip;
 }
 
-function strexists($string, $find)
-{
-    return !(strpos($string, $find) === FALSE);
-}
-
-function dstrpos($string, $arr)
-{
-    if (empty($string)) return false;
-    foreach ((array)$arr as $v) {
-        if (strpos($string, $v) !== false) {
-            return true;
-        }
-    }
-    return false;
-}
-
 function checkmobile()
 {
-    $useragent = strtolower($_SERVER['HTTP_USER_AGENT']);
+    $useragent = strtolower(request()->header('user-agent', ''));
     $ualist = array('android', 'midp', 'nokia', 'mobile', 'iphone', 'ipod', 'blackberry', 'windows phone');
-    if ((dstrpos($useragent, $ualist) || strexists($_SERVER['HTTP_ACCEPT'], "VND.WAP") || strexists($_SERVER['HTTP_VIA'], "wap"))) {
-        return true;
-    } else {
-        return false;
+    foreach ($ualist as $ua) {
+        if (str_contains($useragent, $ua)) return true;
     }
+    if (isset($_SERVER['HTTP_ACCEPT']) && str_contains($_SERVER['HTTP_ACCEPT'], "VND.WAP") || isset($_SERVER['HTTP_VIA']) && str_contains($_SERVER['HTTP_VIA'], "wap")) return true;
+    return false;
 }
 
 function authcode($string, $operation = 'DECODE', $key = '', $expiry = 0)
@@ -142,12 +128,11 @@ function authcode($string, $operation = 'DECODE', $key = '', $expiry = 0)
 
 function random($length, $numeric = 0)
 {
-    $seed = base_convert(md5(microtime().$_SERVER['DOCUMENT_ROOT']), 16, $numeric ? 10 : 35);
-    $seed = $numeric ? (str_replace('0', '', $seed).'012340567890') : ($seed.'zZ'.strtoupper($seed));
+    $seed = $numeric ? '0123456789' : '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
     $hash = '';
     $max = strlen($seed) - 1;
     for ($i = 0; $i < $length; $i++) {
-        $hash .= $seed[mt_rand(0, $max)];
+        $hash .= $seed[random_int(0, $max)];
     }
     return $hash;
 }
@@ -161,10 +146,10 @@ function checkDomain($domain)
 function getSubstr($str, $leftStr, $rightStr)
 {
     $left = strpos($str, $leftStr);
+    if ($left === false) return '';
     $start = $left + strlen($leftStr);
     $right = strpos($str, $rightStr, $start);
-    if ($left < 0) return '';
-    if ($right > 0) {
+    if ($right !== false) {
         return substr($str, $start, $right - $start);
     } else {
         return substr($str, $start);
@@ -212,10 +197,6 @@ function getSid()
 {
     return md5(uniqid(mt_rand(), true) . microtime());
 }
-function getMd5Pwd($pwd, $salt = null)
-{
-    return md5(md5($pwd) . md5('1277180438'.$salt));
-}
 
 function isNullOrEmpty($str)
 {
@@ -261,7 +242,7 @@ function config_get($key, $default = null, $force = false)
     } else {
         $value = config('sys.' . $key);
     }
-    return $value ?: $default;
+    return isNullOrEmpty($value) ? $default : $value;
 }
 
 function config_set($key, $value)
@@ -337,6 +318,7 @@ function getMainDomain($host)
         $domains = Db::name('domain')->column('name');
         $domains_alias = Db::name('domain_alias')->column('name');
         $domains = array_merge($domains, $domains_alias);
+        usort($domains, fn($a, $b) => strlen($b) <=> strlen($a));
         config(['domains'=>$domains], 'temp');
     }
     foreach ($domains as $domain) {
@@ -416,6 +398,39 @@ function clearDirectory($dir): bool
         }
     }
     return true;
+}
+
+/**
+ * 规范化请求头，将标量值转为字符串，剔除 null 等非法值，避免 GuzzleHttp 类型校验异常
+ *
+ * @param array $headers 原始请求头
+ * @return array 规范化后的请求头
+ */
+function normalize_http_headers($headers)
+{
+    $result = [];
+    foreach ((array)$headers as $name => $value) {
+        if (is_array($value)) {
+            $items = [];
+            foreach ($value as $item) {
+                if (is_string($item)) {
+                    $items[] = $item;
+                } elseif (is_scalar($item)) {
+                    $items[] = (string)$item;
+                }
+            }
+            if ($items) {
+                $result[$name] = $items;
+            }
+        } elseif (is_string($value)) {
+            $result[$name] = $value;
+        } elseif (is_scalar($value)) {
+            // 转为字符串
+            $result[$name] = (string)$value;
+        }
+        // 忽略 null 等非法值
+    }
+    return $result;
 }
 
 /**
@@ -512,6 +527,8 @@ function http_request($url, $data = null, $referer = null, $cookie = null, $head
         }
         $options['proxy'] = $proxy_string;
     }
+    // 规范化头部
+    $options['headers'] = normalize_http_headers($options['headers']);
 
     try {
         $client = new Client();
@@ -616,9 +633,10 @@ function getDomainDate($domain)
 
 function checkTableExists($table)
 {
-    $prefix = (string)config('database.connections.mysql.prefix', env('database.prefix', ''));
-    $tableName = $prefix . $table;
-    $pattern = addcslashes($tableName, "\\_%");
-    $res = Db::query("SHOW TABLES LIKE '" . $pattern . "'");
-    return !empty($res);
+    return \app\lib\DbHelper::tableExists($table);
+}
+
+function is_sqlite()
+{
+    return \app\lib\DbHelper::isSqlite();
 }

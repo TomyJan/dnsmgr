@@ -47,6 +47,7 @@ class Auth extends BaseController
                     session('pre_login_user', $user['id']);
                     session('oauth_totp_pending', null);
                     session('totp_attempt', null);
+                    session('totp_fail_count', null);
                     if (file_exists($login_limit_file)) {
                         unlink($login_limit_file);
                     }
@@ -60,6 +61,9 @@ class Auth extends BaseController
             } else {
                 if ($user) {
                     Db::name('log')->insert(['uid' => $user['id'], 'action' => '登录失败', 'data' => 'IP:' . $this->clientip, 'addtime' => date("Y-m-d H:i:s")]);
+                    if (isset($user['totp_open']) && $user['totp_open'] == 1 && !empty($user['totp_secret'])) {
+                        return json(['code' => -1, 'msg' => '用户名或密码错误', 'vcode' => 1]);
+                    }
                 }
                 if (!file_exists($login_limit_file)) {
                     $login_limit = ['count' => 0, 'time' => 0];
@@ -96,6 +100,7 @@ class Auth extends BaseController
             session('pre_login_user', null);
             session('oauth_totp_pending', null);
             session('totp_attempt', null);
+            session('totp_fail_count', null);
             return json(['code' => -1, 'msg' => '此用户已被封禁']);
         }
         if ($user['totp_open'] == 0 || empty($user['totp_secret'])) return json(['code' => -1, 'msg' => '未开启TOTP二次验证']);
@@ -107,6 +112,7 @@ class Auth extends BaseController
             session('pre_login_user', null);
             session('oauth_totp_pending', null);
             session('totp_attempt', null);
+            session('totp_fail_count', null);
             return json(['code' => -1, 'msg' => '动态口令错误次数过多，请重新登录']);
         }
         try {
@@ -115,6 +121,15 @@ class Auth extends BaseController
                 $totpAttempt['count']++;
                 $totpAttempt['time'] = time();
                 session('totp_attempt', $totpAttempt);
+                session('totp_fail_count', $totpAttempt['count']);
+                if ($totpAttempt['count'] >= 5) {
+                    session('pre_login_user', null);
+                    session('oauth_totp_pending', null);
+                    session('totp_attempt', null);
+                    session('totp_fail_count', null);
+                    Db::name('log')->insert(['uid' => $user['id'], 'action' => '登录失败', 'data' => 'IP:' . $this->clientip . ' 动态口令多次错误', 'addtime' => date("Y-m-d H:i:s")]);
+                    return json(['code' => -1, 'msg' => '动态口令错误次数过多，请重新登录']);
+                }
                 return json(['code' => -1, 'msg' => '动态口令错误']);
             }
         } catch (Exception $e) {
@@ -126,6 +141,7 @@ class Auth extends BaseController
             session('pre_login_user', null);
             session('oauth_totp_pending', null);
             session('totp_attempt', null);
+            session('totp_fail_count', null);
             trace('OAuth TOTP binding refresh error: user_id=' . $user['id'] . ', message=' . $e->getMessage(), 'error');
             return json(['code' => -1, 'msg' => $e->getMessage()]);
         }
@@ -134,6 +150,7 @@ class Auth extends BaseController
         session('pre_login_user', null);
         session('oauth_totp_pending', null);
         session('totp_attempt', null);
+        session('totp_fail_count', null);
         return json(['code' => 0]);
     }
 
@@ -158,7 +175,8 @@ class Auth extends BaseController
         if (md5(config_get('sys_key') . $domain . $timestamp . $token . config_get('sys_key')) !== $sign) {
             return $this->alert('error', '签名错误');
         }
-        if ($token != cache('quicklogin_' . $domain)) {
+        $cache_token = cache('quicklogin_' . $domain);
+        if (!is_string($cache_token) || !hash_equals($cache_token, $token)) {
             return $this->alert('error', 'Token无效');
         }
         $row = Db::name('domain')->where('name', $domain)->find();
