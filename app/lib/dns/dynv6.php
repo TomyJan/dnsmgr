@@ -89,7 +89,7 @@ class dynv6 implements DnsInterface
         if ($zoneID === false) {
             return false;
         }
-        
+
         $data = $this->send_request('GET', '/zones/' . $zoneID . '/records');
         if ($data !== false) {
             $list = [];
@@ -104,13 +104,13 @@ class dynv6 implements DnsInterface
                     // 单个对象，包装成数组
                     $data = [$data];
                 }
-                
+
                 foreach ($data as $row) {
                     $recordId = isset($row['id']) ? $row['id'] : null;
                     $name = isset($row['name']) ? $row['name'] : '';
                     $type = isset($row['type']) ? strtoupper($row['type']) : '';
                     $value = isset($row['data']) ? $row['data'] : '';
-                    
+
                     // 处理名称：dynv6返回的是FQDN，需要转为相对名称
                     // 例如：example.com -> @，www.example.com -> www
                     if (empty($name) || $name === $this->domain) {
@@ -119,7 +119,7 @@ class dynv6 implements DnsInterface
                         // 去掉域名后缀，保留子域名部分
                         $name = substr($name, 0, -strlen($this->domain) - 1);
                     }
-                    
+
                     $list[] = [
                         'RecordId' => $recordId,
                         'Domain' => $this->domain,
@@ -136,7 +136,7 @@ class dynv6 implements DnsInterface
                     ];
                 }
             }
-            
+
             // 过滤
             if (!isNullOrEmpty($SubDomain)) {
                 $list = array_values(array_filter($list, function ($v) use ($SubDomain) {
@@ -184,19 +184,19 @@ class dynv6 implements DnsInterface
             $this->setError('记录值不能为空');
             return false;
         }
-        
+
         $zoneID = $this->getZoneID();
         if ($zoneID === false) {
             return false;
         }
-        
+
         // 转换名称：只处理 @ -> domain，其他保持原样传给 API（dynv6 会自动扩展相对名称）
         if ($Name == '@' || empty($Name)) {
             $fqdn = $this->domain;
         } else {
             $fqdn = $Name;
         }
-        
+
         // 处理记录值：CNAME/MX 指向的域名需为 FQDN（末尾加点）
         if ($Type == 'CNAME' || $Type == 'MX') {
             if (!empty($Value) && substr($Value, -1) !== '.') {
@@ -207,18 +207,18 @@ class dynv6 implements DnsInterface
                 }
             }
         }
-        
+
         $params = [
             'name' => $fqdn,
             'type' => $Type,
             'data' => $Value,
         ];
-        
+
         // MX记录需要priority字段
         if ($Type == 'MX') {
             $params['priority'] = intval($MX);
         }
-        
+
         $data = $this->send_request('POST', '/zones/' . $zoneID . '/records', $params);
         if ($data && isset($data['id'])) {
             return $data['id'];
@@ -234,19 +234,19 @@ class dynv6 implements DnsInterface
             $this->setError('记录值不能为空');
             return false;
         }
-        
+
         $zoneID = $this->getZoneID();
         if ($zoneID === false) {
             return false;
         }
-        
+
         // 转换名称：只处理 @ -> domain，其他保持原样传给 API（dynv6 会自动扩展相对名称）
         if ($Name == '@' || empty($Name)) {
             $fqdn = $this->domain;
         } else {
             $fqdn = $Name;
         }
-        
+
         // 处理记录值：CNAME/MX 指向的域名需为 FQDN（末尾加点）
         if ($Type == 'CNAME' || $Type == 'MX') {
             if (!empty($Value) && substr($Value, -1) !== '.') {
@@ -257,18 +257,18 @@ class dynv6 implements DnsInterface
                 }
             }
         }
-        
+
         $params = [
             'name' => $fqdn,
             'type' => $Type,
             'data' => $Value,
         ];
-        
+
         // MX记录需要priority字段
         if ($Type == 'MX') {
             $params['priority'] = intval($MX);
         }
-        
+
         if (!$this->checkRecordId($RecordId)) return false;
         $data = $this->send_request('PATCH', '/zones/' . $zoneID . '/records/' . $RecordId, $params);
         return $data !== false;
@@ -287,7 +287,7 @@ class dynv6 implements DnsInterface
         if ($zoneID === false) {
             return false;
         }
-        
+
         if (!$this->checkRecordId($RecordId)) return false;
         $data = $this->send_request('DELETE', '/zones/' . $zoneID . '/records/' . $RecordId);
         return $data !== false;
@@ -325,11 +325,11 @@ class dynv6 implements DnsInterface
     private function send_request($method, $path, $params = null)
     {
         $url = $this->baseUrl . $path;
-        
+
         $headers = [
             'Authorization' => 'Bearer ' . $this->token,
         ];
-        
+
         $body = null;
         if ($method == 'GET' || $method == 'DELETE') {
             if ($params) {
@@ -351,20 +351,20 @@ class dynv6 implements DnsInterface
         }
 
         $statusCode = $response['code'] ?? 0;
-        
+
         // 204 No Content（删除成功）
         if ($statusCode == 204) {
             return true;
         }
-        
+
         // 尝试解析JSON响应
         $arr = json_decode($response['body'], true);
-        
+
         // 2xx成功
         if ($statusCode >= 200 && $statusCode < 300) {
             return $arr !== null ? $arr : true;
         }
-        
+
         // 错误处理
         if (isset($arr['error'])) {
             $this->setError($arr['error']);
@@ -373,7 +373,7 @@ class dynv6 implements DnsInterface
         } else {
             $this->setError('HTTP ' . $statusCode . ': ' . $response['body']);
         }
-        
+
         return false;
     }
 
@@ -389,4 +389,3 @@ class dynv6 implements DnsInterface
         $this->error = $message;
     }
 }
-
